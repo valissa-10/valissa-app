@@ -21,7 +21,8 @@ import {
   Baby,
   Search,
   X,
-  Percent
+  Percent,
+  Ruler
 } from 'lucide-react'
 
 // Imagen por defecto si no carga alguna categoría
@@ -56,6 +57,15 @@ function getDiscountGroup(product) {
         return null
 }
 
+function parseProductSizes(sizesValue) {
+  if (!sizesValue) return ['Única']
+    const list = String(sizesValue)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    return list.length > 0 ? list : ['Única']
+}
+
 export default function App() {
   const [isAdminMode, setIsAdminMode] = useState(false)
   const [adminAuthenticated, setAdminAuthenticated] = useState(() => {
@@ -67,6 +77,8 @@ export default function App() {
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('Todas')
+  // Filtro por talla activo solo dentro de una categoría específica
+  const [selectedSizeFilter, setSelectedSizeFilter] = useState('Todas')
 
   // Estado para el Buscador por palabras clave
   const [searchKeyword, setSearchKeyword] = useState('')
@@ -139,6 +151,11 @@ export default function App() {
     }
   }, [])
 
+  // Reinicia el filtro de talla al cambiar de categoría
+  useEffect(() => {
+    setSelectedSizeFilter('Todas')
+  }, [selectedCategoryFilter])
+
   // Si se vacía el carrito, regresa el modal a la vista normal
   useEffect(() => {
     if (cart.length === 0) {
@@ -148,15 +165,29 @@ export default function App() {
 
   async function fetchProducts() {
     setLoading(true)
-    const { data, error } = await supabase
-    .from('products')
-    .select('*')
-    .eq('is_active', true)
-    .order('created_at', { ascending: false })
-    if (!error && data) {
-      setProducts(data)
+    try {
+      let query = supabase.from('products').select('*')
+      const { data, error } = await query
+      console.log('SUPABASE PRODUCTS:', { data, error })
+
+      if (error) {
+        console.error('Error cargando productos desde Supabase:', error)
+        setProducts([])
+      } else if (Array.isArray(data)) {
+        const activeRows = data.filter((item) => item?.is_active !== false)
+        const sortedRows = [...activeRows].sort((a, b) => {
+          const timeA = a?.created_at ? new Date(a.created_at).getTime() : 0
+          const timeB = b?.created_at ? new Date(b.created_at).getTime() : 0
+          return timeB - timeA
+        })
+        setProducts(sortedRows)
+      }
+    } catch (err) {
+      console.error('Excepción en fetchProducts:', err)
+      setProducts([])
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   function handleAdminLogin(e) {
@@ -279,18 +310,46 @@ export default function App() {
     window.open(whatsappUrl, '_blank')
   }
 
-  // Filtrado combinado: respeta la categoría seleccionada y filtra por palabra clave en tiempo real
+  const isInSpecificCategory = selectedCategoryFilter !== 'Todas'
+
+  // Tallas disponibles dentro de la categoría activa (ordenadas numéricamente si son números)
+  const availableSizesInCategory = React.useMemo(() => {
+    if (!isInSpecificCategory) return []
+      const sizeSet = new Set()
+      products
+      .filter((p) => p.category === selectedCategoryFilter)
+      .forEach((p) => {
+        parseProductSizes(p.sizes).forEach((sz) => sizeSet.add(sz))
+      })
+
+      return Array.from(sizeSet).sort((a, b) => {
+        const numA = Number(a)
+        const numB = Number(b)
+        const isNumA = !Number.isNaN(numA) && a.trim() !== ''
+        const isNumB = !Number.isNaN(numB) && b.trim() !== ''
+        if (isNumA && isNumB) return numA - numB
+          return a.localeCompare(b, 'es', { numeric: true })
+      })
+  }, [products, selectedCategoryFilter, isInSpecificCategory])
+
+  // Filtrado combinado: categoría, talla (solo dentro de una categoría específica) y palabra clave
   const filteredProducts = products.filter((p) => {
     const matchesCategory = selectedCategoryFilter === 'Todas' || p.category === selectedCategoryFilter
+    if (!matchesCategory) return false
 
-    if (!searchKeyword.trim()) return matchesCategory
+      if (isInSpecificCategory && selectedSizeFilter !== 'Todas') {
+        const productSizes = parseProductSizes(p.sizes).map((s) => s.toLowerCase())
+        if (!productSizes.includes(selectedSizeFilter.toLowerCase())) return false
+      }
 
-      const keyword = searchKeyword.toLowerCase().trim()
-      const nameMatch = (p.name || '').toLowerCase().includes(keyword)
-      const descMatch = (p.description || '').toLowerCase().includes(keyword)
-      const catMatch = (p.category || '').toLowerCase().includes(keyword)
+      if (!searchKeyword.trim()) return true
 
-      return matchesCategory && (nameMatch || descMatch || catMatch)
+        const keyword = searchKeyword.toLowerCase().trim()
+        const nameMatch = (p.name || '').toLowerCase().includes(keyword)
+        const descMatch = (p.description || '').toLowerCase().includes(keyword)
+        const catMatch = (p.category || '').toLowerCase().includes(keyword)
+
+        return nameMatch || descMatch || catMatch
   })
 
   return (
@@ -457,27 +516,96 @@ export default function App() {
     </span>
     </div>
 
+    {/* FILTRO POR TALLAS DENTRO DE CATEGORÍAS ESPECÍFICAS */}
+    {isInSpecificCategory && availableSizesInCategory.length > 0 && (
+      <div className="bg-white/95 backdrop-blur-xs p-4 rounded-2xl border border-sky-200 shadow-xs mb-6 flex flex-wrap items-center gap-2">
+      <span className="text-xs font-black text-slate-700 flex items-center gap-1.5 mr-1">
+      <Ruler className="w-4 h-4" style={{ color: BRAND_COLOR }} /> Filtrar por talla:
+      </span>
+
+      <button
+      type="button"
+      onClick={() => setSelectedSizeFilter('Todas')}
+      className={`text-xs px-3 py-1.5 rounded-full font-black border transition ${
+        selectedSizeFilter === 'Todas'
+        ? 'text-white border-[#49c5d1] shadow-xs'
+        : 'bg-sky-50/60 text-slate-700 border-sky-200 hover:border-[#49c5d1]'
+      }`}
+      style={selectedSizeFilter === 'Todas' ? { backgroundColor: BRAND_COLOR } : {}}
+      >
+      Todas
+      </button>
+
+      {availableSizesInCategory.map((sz) => {
+        const active = selectedSizeFilter.toLowerCase() === sz.toLowerCase()
+        return (
+          <button
+          key={sz}
+          type="button"
+          onClick={() => setSelectedSizeFilter(sz)}
+          className={`text-xs px-3 py-1.5 rounded-full font-black border transition ${
+            active
+            ? 'text-white border-[#49c5d1] shadow-xs'
+            : 'bg-sky-50/60 text-slate-700 border-sky-200 hover:border-[#49c5d1]'
+          }`}
+          style={active ? { backgroundColor: BRAND_COLOR } : {}}
+          >
+          {sz}
+          </button>
+        )
+      })}
+
+      {selectedSizeFilter !== 'Todas' && (
+        <button
+        type="button"
+        onClick={() => setSelectedSizeFilter('Todas')}
+        className="ml-auto text-[11px] font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 px-2 py-1"
+        title="Quitar filtro de talla"
+        >
+        <X className="w-3.5 h-3.5" /> Limpiar talla
+        </button>
+      )}
+      </div>
+    )}
+
     {loading ? (
       <div className="text-center py-20 text-sm animate-pulse font-bold" style={{ color: BRAND_COLOR }}>
       Cargando colección mágica...
       </div>
     ) : filteredProducts.length === 0 ? (
-      <div className="bg-white/90 backdrop-blur-xs p-12 rounded-3xl text-center border-2 border-dashed border-sky-200 shadow-sm">
+      <div className="bg-white/90 backdrop-blur-xs p-12 rounded-3xl text-center border-2 border-dashed border-sky-200 shadow-sm space-y-3">
       <p className="text-slate-700 font-bold text-sm leading-relaxed">
       No se encontraron prendas con ese criterio de búsqueda.
       <br />
-      ¡Prueba con otra palabra o categoría!
+      ¡Prueba con otra palabra, talla o categoría!
       </p>
+      {selectedSizeFilter !== 'Todas' && (
+        <button
+        type="button"
+        onClick={() => setSelectedSizeFilter('Todas')}
+        className="text-xs font-black text-white px-4 py-2 rounded-xl shadow-xs transition hover:opacity-90"
+        style={{ backgroundColor: BRAND_COLOR }}
+        >
+        Ver todas las tallas de esta categoría
+        </button>
+      )}
       </div>
     ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
       {filteredProducts.map((p) => {
-        const sizesList = p.sizes ? p.sizes.split(',').map((s) => s.trim()) : ['Única']
+        const sizesList = parseProductSizes(p.sizes)
         return (
           <ProductCard
           key={p.id}
           product={p}
           sizes={sizesList}
+          preferredSize={
+            isInSpecificCategory &&
+            selectedSizeFilter !== 'Todas' &&
+            sizesList.some((s) => s.toLowerCase() === selectedSizeFilter.toLowerCase())
+            ? sizesList.find((s) => s.toLowerCase() === selectedSizeFilter.toLowerCase())
+            : null
+          }
           onAddToCart={addToCart}
           />
         )
@@ -967,8 +1095,8 @@ export default function App() {
         className="w-full text-xs p-3 bg-sky-50/40 border border-sky-200 rounded-xl focus:outline-none focus:border-[#49c5d1] font-bold text-slate-800"
         >
         <option value="Efectivo (Pesos COP)">Efectivo (Pesos COP)</option>
-        <option value="Transferencia Bancolombia">Transferencia Bancaria (Bancolombia)</option>
-        <option value="Nequi / Daviplata">Nequi / Daviplata</option>
+        <option value="Transferencia Bancolombia">Transferencia Bancaria (Bancolombia, nequi, llave)</option>
+        <option value="Bs">Bs consultar</option>
         </select>
         </div>
 
@@ -1006,9 +1134,17 @@ export default function App() {
   )
 }
 
-function ProductCard({ product, sizes, onAddToCart }) {
-  const [selectedSize, setSelectedSize] = useState(sizes[0])
+function ProductCard({ product, sizes, preferredSize, onAddToCart }) {
+  const [selectedSize, setSelectedSize] = useState(preferredSize || sizes[0])
   const [justAdded, setJustAdded] = useState(false)
+
+  useEffect(() => {
+    if (preferredSize) {
+      setSelectedSize(preferredSize)
+    } else if (!sizes.includes(selectedSize)) {
+      setSelectedSize(sizes[0])
+    }
+  }, [preferredSize, sizes])
 
   const categoryName = CATEGORIES.find((c) => c.id === product.category)?.name || product.category
 
