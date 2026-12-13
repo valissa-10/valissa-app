@@ -66,6 +66,48 @@ function parseProductSizes(sizesValue) {
     return list.length > 0 ? list : ['Única']
 }
 
+// Redimensiona y convierte la imagen a WebP antes de subirla a Supabase Storage
+async function compressImageToWebp(file, maxWidth = 800, quality = 0.78) {
+  if (!file || !file.type.startsWith('image/')) return file
+
+    return new Promise((resolve) => {
+      const img = new Image()
+      const objectUrl = URL.createObjectURL(file)
+      img.src = objectUrl
+
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl)
+        const scale = Math.min(1, maxWidth / img.width)
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(img.width * scale))
+        canvas.height = Math.max(1, Math.round(img.height * scale))
+
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) return resolve(file)
+              const baseName = file.name.replace(/\.[^.]+$/, '') || 'prenda'
+              resolve(
+                new File([blob], `${baseName}.webp`, {
+                  type: 'image/webp',
+                  lastModified: Date.now()
+                })
+              )
+          },
+          'image/webp',
+          quality
+        )
+      }
+
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl)
+        resolve(file)
+      }
+    })
+}
+
 export default function App() {
   const [isAdminMode, setIsAdminMode] = useState(false)
   const [adminAuthenticated, setAdminAuthenticated] = useState(() => {
@@ -218,19 +260,22 @@ export default function App() {
 
     try {
       if (imageFile) {
-        const fileExt = imageFile.name.split('.').pop()
-        const fileName = `${Date.now()}.${fileExt}`
-        const filePath = `${fileName}`
+        const compressedFile = await compressImageToWebp(imageFile, 800, 0.78)
+        const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}.webp`
 
         const { error: uploadError } = await supabase.storage
         .from('products')
-        .upload(filePath, imageFile)
+        .upload(fileName, compressedFile, {
+          contentType: 'image/webp',
+          cacheControl: '31536000',
+          upsert: false
+        })
 
         if (uploadError) throw uploadError
 
           const { data: publicURLData } = supabase.storage
           .from('products')
-          .getPublicUrl(filePath)
+          .getPublicUrl(fileName)
 
           imageUrl = publicURLData.publicUrl
       }
@@ -469,6 +514,8 @@ export default function App() {
             <img
             src={cat.img}
             alt={cat.description}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover group-hover:scale-110 transition duration-500"
             onError={(e) => {
               e.target.src = PLACEHOLDER_IMG
@@ -837,7 +884,7 @@ export default function App() {
       className="w-full mt-3 text-white py-4 rounded-xl text-xs font-black hover:opacity-90 transition shadow-md"
       style={{ backgroundColor: BRAND_COLOR }}
       >
-      {submitting ? 'Subiendo foto y guardando...' : 'Publicar Prenda'}
+      {submitting ? 'Comprimiendo y subiendo foto...' : 'Publicar Prenda'}
       </button>
       </form>
       </div>
@@ -857,6 +904,8 @@ export default function App() {
         <img
         src={p.image_url || PLACEHOLDER_IMG}
         alt={p.name}
+        loading="lazy"
+        decoding="async"
         className="w-12 h-12 object-cover rounded-full border border-sky-200 shadow-xs flex-shrink-0"
         />
         <div>
@@ -1171,6 +1220,8 @@ function ProductCard({ product, sizes, preferredSize, onAddToCart }) {
     <img
     src={product.image_url || PLACEHOLDER_IMG}
     alt={product.name}
+    loading="lazy"
+    decoding="async"
     className="w-full h-full object-contain group-hover:scale-105 transition duration-500 drop-shadow-sm"
     />
     {/* Etiqueta de Categoría Visual */}
